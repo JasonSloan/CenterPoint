@@ -1,23 +1,20 @@
 import argparse
-import json
 import os
-import sys
 
 from numba.core.errors import NumbaDeprecationWarning, NumbaPendingDeprecationWarning, NumbaWarning
 import warnings
 warnings.simplefilter('ignore', category=NumbaDeprecationWarning)
 warnings.simplefilter('ignore', category=NumbaWarning)
 
-import numpy as np
 import torch
-import yaml
+import os, sys
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(ROOT)
 from det3d.datasets import build_dataset
 from det3d.models import build_detector
 from det3d.torchie import Config
 from det3d.torchie.apis import (
-    build_optimizer,
     get_root_logger,
-    init_dist,
     set_random_seed,
     train_detector,
 )
@@ -26,8 +23,8 @@ import subprocess
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Train a detector")
-    parser.add_argument("config", help="train config file path")
-    parser.add_argument("--work_dir", help="the dir to save logs and models")
+    parser.add_argument("--config", default='configs/nusc/pp/nusc_centerpoint_pp_02voxel_two_pfn_10sweep.py', help="train config file path")
+    parser.add_argument("--work_dir", default='runs', help="the dir to save logs and models")
     parser.add_argument("--resume_from", help="the checkpoint file to resume from")
     parser.add_argument(
         "--validate",

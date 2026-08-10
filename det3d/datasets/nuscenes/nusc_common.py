@@ -191,10 +191,10 @@ def _lidar_nusc_box_to_global(nusc, boxes, sample_token):
 
     box_list = []
     for box in boxes:
-        # Move box to ego vehicle coord system
+        # 将检测框转换到自车坐标系
         box.rotate(Quaternion(cs_record["rotation"]))
         box.translate(np.array(cs_record["translation"]))
-        # Move box to global coord system
+        # 将检测框转换到全局坐标系
         box.rotate(Quaternion(pose_record["rotation"]))
         box.translate(np.array(pose_record["translation"]))
         box_list.append(box)
@@ -205,21 +205,15 @@ def _get_available_scenes(nusc):
     available_scenes = []
     print("total scene num:", len(nusc.scene))
     for scene in nusc.scene:
-        scene_token = scene["token"]
-        scene_rec = nusc.get("scene", scene_token)
-        sample_rec = nusc.get("sample", scene_rec["first_sample_token"])
-        sd_rec = nusc.get("sample_data", sample_rec["data"]["LIDAR_TOP"])
-        has_more_frames = True
-        scene_not_exist = False
-        while has_more_frames:
-            lidar_path, boxes, _ = nusc.get_sample_data(sd_rec["token"])
-            if not Path(lidar_path).exists():
-                scene_not_exist = True
-                break
-            else:
-                break
-        if scene_not_exist:
+        sample = nusc.get("sample", scene["first_sample_token"])
+        sample_data = nusc.get("sample_data", sample["data"]["LIDAR_TOP"])
+
+        # nuScenes 数据按场景发布，因此检查首个 LiDAR 关键帧
+        # 即可判断该场景的数据是否可用。
+        lidar_path = nusc.get_sample_data_path(sample_data["token"])
+        if not Path(lidar_path).exists():
             continue
+
         available_scenes.append(scene)
     print("exist scene num:", len(available_scenes))
     return available_scenes
@@ -229,14 +223,14 @@ def get_sample_data(
     nusc, sample_data_token: str, selected_anntokens: List[str] = None
 ):
     """
-    Returns the data path as well as all annotations related to that sample_data.
-    Note that the boxes are transformed into the current sensor's coordinate frame.
-    :param sample_data_token: Sample_data token.
-    :param selected_anntokens: If provided only return the selected annotation.
-    :return: (data_path, boxes, camera_intrinsic <np.array: 3, 3>)
+    返回数据路径以及与该 sample_data 相关的全部标注。
+    注意，返回的检测框已经转换到当前传感器坐标系。
+    :param sample_data_token: sample_data 的令牌。
+    :param selected_anntokens: 如果提供，则仅返回指定的标注。
+    :return: （数据路径、检测框列表、相机内参矩阵 <np.array: 3, 3>）
     """
 
-    # Retrieve sensor & pose records
+    # 获取传感器记录和自车位姿记录
     sd_record = nusc.get("sample_data", sample_data_token)
     cs_record = nusc.get("calibrated_sensor", sd_record["calibrated_sensor_token"])
     sensor_record = nusc.get("sensor", cs_record["sensor_token"])
@@ -249,21 +243,21 @@ def get_sample_data(
     else:
         cam_intrinsic = None
 
-    # Retrieve all sample annotations and map to sensor coordinate system.
+    # 获取当前样本的全部标注，并将其转换到传感器坐标系
     if selected_anntokens is not None:
         boxes = list(map(nusc.get_box, selected_anntokens))
     else:
         boxes = nusc.get_boxes(sample_data_token)
 
-    # Make list of Box objects including coord system transforms.
+    # 对检测框执行坐标系变换，并构建检测框列表
     box_list = []
     for box in boxes:
         box.velocity = nusc.box_velocity(box.token)
-        # Move box to ego vehicle coord system
+        # 检测框原本位于全局坐标系，此处将其转换到自车坐标系
         box.translate(-np.array(pose_record["translation"]))
         box.rotate(Quaternion(pose_record["rotation"]).inverse)
 
-        #  Move box to sensor coord system
+        # 将检测框从自车坐标系转换到传感器坐标系
         box.translate(-np.array(cs_record["translation"]))
         box.rotate(Quaternion(cs_record["rotation"]).inverse)
 
@@ -281,36 +275,37 @@ def get_lidar_to_image_transform(nusc, pointsensor,  camera_sensor):
     for chan in CAM_CHANS:
         cam = camera_sensor[chan]
 
-        # Points live in the point sensor frame. So they need to be transformed via global to the image plane.
-        # First step: transform the point-cloud to the ego vehicle frame for the timestamp of the sweep.
-        lidar_cs_record = nusc.get('calibrated_sensor', pointsensor['calibrated_sensor_token'])
-        car_from_lidar = transform_matrix(
-            lidar_cs_record["translation"], Quaternion(lidar_cs_record["rotation"]), inverse=False
+        # 点位于点云传感器坐标系，需要经过全局坐标系变换后再投影到图像平面。
+        # 第一步：计算lidar到自车坐标系的转换矩阵(lidar time)
+        calibrated_sensor_record_at_lidar_time = nusc.get('calibrated_sensor', pointsensor['calibrated_sensor_token'])
+        car_from_lidar_at_lidar_time = transform_matrix(
+            calibrated_sensor_record_at_lidar_time["translation"], Quaternion(calibrated_sensor_record_at_lidar_time["rotation"]), inverse=False
         )
 
-        # Second step: transform to the global frame.
-        lidar_poserecord = nusc.get('ego_pose', pointsensor['ego_pose_token'])
-        global_from_car = transform_matrix(
-            lidar_poserecord["translation"],  Quaternion(lidar_poserecord["rotation"]), inverse=False,
+        # 第二步：计算自车到世界坐标系的转换矩阵(lidar time)
+        ego_pose_record_at_lidar_time = nusc.get('ego_pose', pointsensor['ego_pose_token'])
+        global_from_car_at_lidar_time = transform_matrix(
+            ego_pose_record_at_lidar_time["translation"],  Quaternion(ego_pose_record_at_lidar_time["rotation"]), inverse=False,
         )
 
-        # Third step: transform into the ego vehicle frame for the timestamp of the image.
-        cam_poserecord = nusc.get('ego_pose', cam['ego_pose_token'])
-        car_from_global = transform_matrix(
-            cam_poserecord["translation"],
-            Quaternion(cam_poserecord["rotation"]),
+        # 第三步：计算世界坐标系到自车的转换矩阵(cam time)
+        ego_pose_record_at_cam_time = nusc.get('ego_pose', cam['ego_pose_token'])
+        car_from_global_at_cam_time = transform_matrix(
+            ego_pose_record_at_cam_time["translation"],
+            Quaternion(ego_pose_record_at_cam_time["rotation"]),
             inverse=True,
         )
 
-        # Fourth step: transform into the camera.
-        cam_cs_record = nusc.get('calibrated_sensor', cam['calibrated_sensor_token'])
-        cam_from_car = transform_matrix(
-            cam_cs_record["translation"], Quaternion(cam_cs_record["rotation"]), inverse=True
+        # 第四步：计算自车坐标系到相机坐标系的转换矩阵(cam time)
+        calibrated_sensor_record_at_cam_time = nusc.get('calibrated_sensor', cam['calibrated_sensor_token'])
+        cam_from_car_at_cam_time = transform_matrix(
+            calibrated_sensor_record_at_cam_time["translation"], Quaternion(calibrated_sensor_record_at_cam_time["rotation"]), inverse=True
         )
 
+        # 因为cam下的自车坐标(在世界坐标系中的位置)和lidar下的自车坐标(在世界坐标系中的位置)不一定一样(因为传感器采集时间不同), 所以需要通过世界坐标系进行转换
         tm = reduce(
             np.dot,
-            [cam_from_car, car_from_global, global_from_car, car_from_lidar],
+            [cam_from_car_at_cam_time, car_from_global_at_cam_time, global_from_car_at_lidar_time, car_from_lidar_at_lidar_time],
         )
 
         cam_path, _, intrinsic = nusc.get_sample_data(cam['token'])
@@ -333,7 +328,7 @@ def find_closet_camera_tokens(nusc, pointsensor, ref_sample):
         min_diff = abs(lidar_timestamp - cam['timestamp'])
         min_cam = cam
 
-        for i in range(6):  # nusc allows at most 6 previous camera frames 
+        for i in range(6):  # nuScenes 最多向前查找 6 个相机帧
             if cam['prev'] == "":
                 break 
 
@@ -352,130 +347,198 @@ def find_closet_camera_tokens(nusc, pointsensor, ref_sample):
 
 
 def _fill_trainval_infos(nusc, train_scenes, val_scenes, test=False, nsweeps=10, filter_zero=True):
+    """
+    为 nuScenes 中的每个标注关键时刻生成一条训练或验证信息。
+
+    nuScenes 的数据层级如下：
+    1. 一个 scene 是约 20 秒的连续驾驶场景，通常包含约 40 个 sample。
+    2. 一个 sample 表示约 2 Hz 标注频率下的一个关键时刻，而不是整个 scene。
+    3. sample_data 是单帧传感器数据的统一记录类型，既包含关键帧，也包含
+       非关键帧。sample 的 data 字典只直接关联各传感器在该关键时刻对应的
+       关键帧 sample_data，并通过 anns 关联该时刻的 3D 标注。
+    4. LiDAR 约以 20 Hz 采集，其中与约 2 Hz sample 关键时刻对应的
+       sample_data 满足 is_key_frame=True；两个关键时刻之间的非关键帧
+       sample_data 满足 is_key_frame=False，通常称为 sweep。所有 LiDAR
+       sample_data 通过 prev 和 next 串联。
+
+    本函数遍历 nusc.sample，因此一个包含 39 个 sample 的 scene 通常会生成
+    39 条 info。每条 info 以当前 sample 的 LIDAR_TOP 关键帧为当前帧，并沿
+    prev 收集最多 nsweeps - 1 个历史 LiDAR sweep；不会读取未来帧。
+    """
     from nuscenes.utils.geometry_utils import transform_matrix
 
     train_nusc_infos = []
     val_nusc_infos = []
 
-    ref_chan = "LIDAR_TOP"  # The radar channel from which we track back n sweeps to aggregate the point cloud.
-    chan = "LIDAR_TOP"  # The reference channel of the current sample_rec that the point clouds are mapped to.
+    ref_lidar_channel = "LIDAR_TOP"  # 从参考 LiDAR 通道向前追溯多个 sweep，以聚合点云。
 
     for sample in tqdm(nusc.sample):
-        """ Manual save info["sweeps"] """        
-        # Get reference pose and timestamp
-        # ref_chan == "LIDAR_TOP"
-        ref_sd_token = sample["data"][ref_chan]
-        ref_sd_rec = nusc.get("sample_data", ref_sd_token)
-        ref_cs_rec = nusc.get(
-            "calibrated_sensor", ref_sd_rec["calibrated_sensor_token"]
+        """手动保存 info["sweeps"]。"""
+        # 获取当前 LiDAR 关键帧的位姿和时间戳
+        # 获取当前 sample 的 LiDAR 令牌
+        ref_lidar_sample_data_token = sample["data"][ref_lidar_channel]
+        # 获取当前 sample 的 LiDAR 记录
+        ref_lidar_sample_data_record = nusc.get(
+            "sample_data", ref_lidar_sample_data_token
         )
-        ref_pose_rec = nusc.get("ego_pose", ref_sd_rec["ego_pose_token"])
-        ref_time = 1e-6 * ref_sd_rec["timestamp"]
+        # 获取当前 LiDAR 的传感器标定记录，其中保存 LiDAR 到自车的变换
+        ref_lidar_calibrated_sensor_record = nusc.get(
+            "calibrated_sensor",
+            ref_lidar_sample_data_record["calibrated_sensor_token"],
+        )
+        # 获取当前 LiDAR 采集时刻的自车位姿记录
+        ref_lidar_ego_pose_record = nusc.get(
+            "ego_pose", ref_lidar_sample_data_record["ego_pose_token"]
+        )
+        ref_lidar_timestamp = 1e-6 * ref_lidar_sample_data_record["timestamp"]
 
-        ref_lidar_path, ref_boxes, _ = get_sample_data(nusc, ref_sd_token)
-
-        ref_cam_front_token = sample["data"]["CAM_FRONT"]
-        ref_cam_path, _, ref_cam_intrinsic = nusc.get_sample_data(ref_cam_front_token)
-
-        # Homogeneous transform from ego car frame to reference frame
-        ref_from_car = transform_matrix(
-            ref_cs_rec["translation"], Quaternion(ref_cs_rec["rotation"]), inverse=True
+        # 此时 ref_lidar_boxes 已转换到参考 LiDAR 坐标系；这里使用自定义方法，
+        # 是因为它会为检测框补充速度信息。
+        ref_lidar_path, ref_lidar_boxes, _ = get_sample_data(
+            nusc, ref_lidar_sample_data_token
         )
 
-        # Homogeneous transformation matrix from global to _current_ ego car frame
-        car_from_global = transform_matrix(
-            ref_pose_rec["translation"],
-            Quaternion(ref_pose_rec["rotation"]),
+        ref_front_camera_token = sample["data"]["CAM_FRONT"]
+        ref_front_camera_path, _, ref_front_camera_intrinsic = nusc.get_sample_data(
+            ref_front_camera_token
+        )
+
+        # 构建从自车坐标系到当前 LiDAR 坐标系的齐次变换矩阵
+        ref_lidar_from_car = transform_matrix(
+            ref_lidar_calibrated_sensor_record["translation"],
+            Quaternion(ref_lidar_calibrated_sensor_record["rotation"]),
             inverse=True,
         )
 
-        ref_cams = {}
-        # get all camera sensor data
+        # 构建从全局坐标系到当前自车坐标系的齐次变换矩阵
+        ref_car_from_global = transform_matrix(
+            ref_lidar_ego_pose_record["translation"],
+            Quaternion(ref_lidar_ego_pose_record["rotation"]),
+            inverse=True,
+        )
+
+        ref_camera_records = {}
+        # 获取所有相机传感器的数据记录
         for cam_chan in CAM_CHANS:
             camera_token = sample['data'][cam_chan]
             cam = nusc.get('sample_data', camera_token)
 
-            ref_cams[cam_chan] = cam 
+            ref_camera_records[cam_chan] = cam 
 
-        # get camera info for point painting 
-        all_cams_from_lidar, all_cams_intrinsic, all_cams_path = get_lidar_to_image_transform(nusc, pointsensor=ref_sd_rec, camera_sensor=ref_cams)    
+        # 获取点云着色所需的相机信息
+        ref_cams_from_lidar, ref_cams_intrinsic, ref_cams_path = get_lidar_to_image_transform(
+            nusc,
+            pointsensor=ref_lidar_sample_data_record,
+            camera_sensor=ref_camera_records,
+        )
 
         info = {
-            "lidar_path": ref_lidar_path,
-            "cam_front_path": ref_cam_path,
-            "cam_intrinsic": ref_cam_intrinsic,
-            "token": sample["token"],
-            "sweeps": [],
-            "ref_from_car": ref_from_car,
-            "car_from_global": car_from_global,
-            "timestamp": ref_time,
-            "all_cams_from_lidar": all_cams_from_lidar,
-            "all_cams_intrinsic": all_cams_intrinsic,
-            "all_cams_path": all_cams_path
+            "lidar_path": ref_lidar_path,                   # 关键帧的lidar数据路径
+            "cam_front_path": ref_front_camera_path,        # 关键帧对应的前摄像头图片路径
+            "cam_intrinsic": ref_front_camera_intrinsic,    # 关键帧对应的前摄像头相机内参
+            "token": sample["token"],                       # 当前关键帧的token
+            "sweeps": [],                                   # 当前关键帧的sweep信息
+            "ref_from_car": ref_lidar_from_car,             # 当前关键帧的car到lidar的变换矩阵
+            "car_from_global": ref_car_from_global,         # 当前关键帧的global到car的变换矩阵
+            "timestamp": ref_lidar_timestamp,               # 当前关键帧的lidar的timestamp
+            "all_cams_from_lidar": ref_cams_from_lidar,     # 当前关键帧的lidar到所有相机到的变换矩阵
+            "all_cams_intrinsic": ref_cams_intrinsic,       # 当前关键帧的所有相机的相机内参
+            "all_cams_path": ref_cams_path                  # 当前关键帧的所有相机图片路径
         }
-
-        sample_data_token = sample["data"][chan]
-        curr_sd_rec = nusc.get("sample_data", sample_data_token)
+        sweep_sample_data_record = ref_lidar_sample_data_record
         sweeps = []
+        # 当前 LiDAR 关键帧已通过 info["lidar_path"] 单独保存，下面只沿 prev
+        # 回溯过去的 LiDAR 帧，不会读取当前帧之后的未来数据。需要收集
+        # nsweeps - 1 个历史 sweep，具体分为三种情况：
+        # 1. 历史帧充足：按时间从近到远收集最近的 nsweeps - 1 帧，收满即止。
+        #    例如 nsweeps=10、当前帧为第 12 帧时，当前帧单独保存，sweeps
+        #    为 [11, 10, 9, 8, 7, 6, 5, 4, 3]，不会继续读取第 2、1、0 帧。
+        # 2. 历史帧不足：先收集所有可用历史帧，再重复最早的一帧直到补足数量。
+        #    例如 nsweeps=10、当前帧为第 4 帧时，sweeps 为
+        #    [3, 2, 1, 0, 0, 0, 0, 0, 0]。
+        # 3. 当前帧是场景首帧：没有真实历史帧，使用当前帧重复填满 sweep 列表。
+        #    例如 nsweeps=10、当前帧为第 0 帧时，sweeps 为
+        #    [0, 0, 0, 0, 0, 0, 0, 0, 0]。
         while len(sweeps) < nsweeps - 1:
-            if curr_sd_rec["prev"] == "":
+            if sweep_sample_data_record["prev"] == "":
                 if len(sweeps) == 0:
                     sweep = {
                         "lidar_path": ref_lidar_path,
-                        "sample_data_token": curr_sd_rec["token"],
+                        "sample_data_token": sweep_sample_data_record["token"],
                         "transform_matrix": None,
-                        "time_lag": curr_sd_rec["timestamp"] * 0,
-                        "all_cams_from_lidar": all_cams_from_lidar,
-                        "all_cams_intrinsic": all_cams_intrinsic,
-                        "all_cams_path": all_cams_path
+                        "time_lag": sweep_sample_data_record["timestamp"] * 0,
+                        "all_cams_from_lidar": ref_cams_from_lidar,
+                        "all_cams_intrinsic": ref_cams_intrinsic,
+                        "all_cams_path": ref_cams_path
                     }
                     sweeps.append(sweep)
                 else:
                     sweeps.append(sweeps[-1])
             else:
-                curr_sd_rec = nusc.get("sample_data", curr_sd_rec["prev"])
+                sweep_sample_data_record = nusc.get(
+                    "sample_data", sweep_sample_data_record["prev"]
+                )
 
-                # get nearest camera frame data 
-                cam_data = find_closet_camera_tokens(nusc, curr_sd_rec, ref_sample=sample)
-                cur_cams_from_lidar, cur_cams_intrinsic, cur_cams_path = get_lidar_to_image_transform(nusc, pointsensor=curr_sd_rec, camera_sensor=cam_data)   
+                # 获取时间上最接近当前点云的相机帧
+                sweep_camera_records = find_closet_camera_tokens(
+                    nusc, sweep_sample_data_record, ref_sample=sample
+                )
+                sweep_cams_from_lidar, sweep_cams_intrinsic, sweep_cams_path = get_lidar_to_image_transform(
+                    nusc,
+                    pointsensor=sweep_sample_data_record,
+                    camera_sensor=sweep_camera_records,
+                )
 
-                # Get past pose
-                current_pose_rec = nusc.get("ego_pose", curr_sd_rec["ego_pose_token"])
-                global_from_car = transform_matrix(
-                    current_pose_rec["translation"],
-                    Quaternion(current_pose_rec["rotation"]),
+                # 获取历史 sweep 采集时刻的自车位姿
+                sweep_ego_pose_record = nusc.get(
+                    "ego_pose", sweep_sample_data_record["ego_pose_token"]
+                )
+                global_from_sweep_car = transform_matrix(
+                    sweep_ego_pose_record["translation"],
+                    Quaternion(sweep_ego_pose_record["rotation"]),
                     inverse=False,
                 )
 
-                # Homogeneous transformation matrix from sensor coordinate frame to ego car frame.
-                current_cs_rec = nusc.get(
-                    "calibrated_sensor", curr_sd_rec["calibrated_sensor_token"]
+                # 构建从历史传感器坐标系到历史自车坐标系的齐次变换矩阵
+                sweep_calibrated_sensor_record = nusc.get(
+                    "calibrated_sensor",
+                    sweep_sample_data_record["calibrated_sensor_token"],
                 )
-                car_from_current = transform_matrix(
-                    current_cs_rec["translation"],
-                    Quaternion(current_cs_rec["rotation"]),
+                sweep_car_from_lidar = transform_matrix(
+                    sweep_calibrated_sensor_record["translation"],
+                    Quaternion(sweep_calibrated_sensor_record["rotation"]),
                     inverse=False,
                 )
 
                 tm = reduce(
                     np.dot,
-                    [ref_from_car, car_from_global, global_from_car, car_from_current],
+                    [
+                        ref_lidar_from_car,
+                        ref_car_from_global,
+                        global_from_sweep_car,
+                        sweep_car_from_lidar,
+                    ],
                 )
 
-                lidar_path = nusc.get_sample_data_path(curr_sd_rec["token"])
+                sweep_lidar_path = nusc.get_sample_data_path(
+                    sweep_sample_data_record["token"]
+                )
 
-                time_lag = ref_time - 1e-6 * curr_sd_rec["timestamp"]
+                time_lag = (
+                    ref_lidar_timestamp
+                    - 1e-6 * sweep_sample_data_record["timestamp"]
+                )
 
                 sweep = {
-                    "lidar_path": lidar_path,
-                    "sample_data_token": curr_sd_rec["token"],
-                    "transform_matrix": tm,
-                    "global_from_car": global_from_car,
-                    "car_from_current": car_from_current,
-                    "time_lag": time_lag,
-                    "all_cams_from_lidar": cur_cams_from_lidar,
-                    "all_cams_intrinsic": cur_cams_intrinsic,
-                    "all_cams_path": cur_cams_path
+                    "lidar_path": sweep_lidar_path,                             # sweep帧的lidar数据路径
+                    "sample_data_token": sweep_sample_data_record["token"],     # sweep帧的lidar数据token
+                    "transform_matrix": tm,                                     # sweep帧的sweep-lidar到ref-lidar的变换矩阵
+                    "global_from_car": global_from_sweep_car,                   # sweep帧的car到global的变换矩阵
+                    "car_from_current": sweep_car_from_lidar,                   # sweep帧的lidar到car的变换矩阵
+                    "time_lag": time_lag,                                       # 时间戳差值, ref-sweep
+                    "all_cams_from_lidar": sweep_cams_from_lidar,               # sweep帧的lidar到所有相机的变换矩阵
+                    "all_cams_intrinsic": sweep_cams_intrinsic,                 # sweep帧的所有相机内参
+                    "all_cams_path": sweep_cams_path                            # sweep帧的所有相机图像路径
                 }
                 sweeps.append(sweep)
 
@@ -492,19 +555,19 @@ def _fill_trainval_infos(nusc, train_scenes, val_scenes, test=False, nsweeps=10,
 
             mask = np.array([(anno['num_lidar_pts'] + anno['num_radar_pts'])>0 for anno in annotations], dtype=bool).reshape(-1)
 
-            locs = np.array([b.center for b in ref_boxes]).reshape(-1, 3)
-            dims = np.array([b.wlh for b in ref_boxes]).reshape(-1, 3)
-            # rots = np.array([b.orientation.yaw_pitch_roll[0] for b in ref_boxes]).reshape(-1, 1)
-            velocity = np.array([b.velocity for b in ref_boxes]).reshape(-1, 3)
-            rots = np.array([quaternion_yaw(b.orientation) for b in ref_boxes]).reshape(
-                -1, 1
-            )
-            names = np.array([b.name for b in ref_boxes])
-            tokens = np.array([b.token for b in ref_boxes])
+            locs = np.array([b.center for b in ref_lidar_boxes]).reshape(-1, 3)
+            dims = np.array([b.wlh for b in ref_lidar_boxes]).reshape(-1, 3)
+            # 旧实现曾直接读取检测框四元数中的偏航角
+            velocity = np.array([b.velocity for b in ref_lidar_boxes]).reshape(-1, 3)
+            rots = np.array(
+                [quaternion_yaw(b.orientation) for b in ref_lidar_boxes]
+            ).reshape(-1, 1)
+            names = np.array([b.name for b in ref_lidar_boxes])
+            tokens = np.array([b.token for b in ref_lidar_boxes])
             gt_boxes = np.concatenate(
                 [locs, dims, velocity[:, :2], -rots - np.pi / 2], axis=1
             )
-            # gt_boxes = np.concatenate([locs, dims, rots], axis=1)
+            # 旧实现仅将位置、尺寸和旋转角拼接为真值框
 
             assert len(annotations) == len(gt_boxes) == len(velocity)
 
@@ -529,30 +592,29 @@ def _fill_trainval_infos(nusc, train_scenes, val_scenes, test=False, nsweeps=10,
 
 def quaternion_yaw(q: Quaternion) -> float:
     """
-    Calculate the yaw angle from a quaternion.
-    Note that this only works for a quaternion that represents a box in lidar or global coordinate frame.
-    It does not work for a box in the camera frame.
-    :param q: Quaternion of interest.
-    :return: Yaw angle in radians.
+    从四元数中计算偏航角。
+    注意，该方法只适用于表示 LiDAR 坐标系或全局坐标系中检测框的四元数，
+    不适用于相机坐标系中的检测框。
+    :param q: 待处理的四元数。
+    :return: 以弧度表示的偏航角。
     """
 
-    # Project into xy plane.
+    # 将检测框朝向投影到 xy 平面
     v = np.dot(q.rotation_matrix, np.array([1, 0, 0]))
 
-    # Measure yaw using arctan.
+    # 使用反正切函数计算偏航角
     yaw = np.arctan2(v[1], v[0])
 
     return yaw
 
 
 def create_nuscenes_infos(root_path, version="v1.0-trainval", nsweeps=10, filter_zero=True):
-    nusc = NuScenes(version=version, dataroot=root_path, verbose=True)
     available_vers = ["v1.0-trainval", "v1.0-test", "v1.0-mini"]
     assert version in available_vers
+    nusc = NuScenes(version=version, dataroot=root_path, verbose=True)
     if version == "v1.0-trainval":
         train_scenes = splits.train
-        # random.shuffle(train_scenes)
-        # train_scenes = train_scenes[:int(len(train_scenes)*0.2)]
+        # 调试时可先随机打乱训练场景，再抽取其中一部分
         val_scenes = splits.val
     elif version == "v1.0-test":
         train_scenes = splits.test
@@ -564,7 +626,7 @@ def create_nuscenes_infos(root_path, version="v1.0-trainval", nsweeps=10, filter
         raise ValueError("unknown")
     test = "test" in version
     root_path = Path(root_path)
-    # filter exist scenes. you may only download part of dataset.
+    # 过滤出数据文件实际存在的场景，以兼容只下载了部分数据集的情况
     available_scenes = _get_available_scenes(nusc)
     available_scene_names = [s["name"] for s in available_scenes]
     train_scenes = list(filter(lambda x: x in available_scene_names, train_scenes))
@@ -608,7 +670,7 @@ def create_nuscenes_infos(root_path, version="v1.0-trainval", nsweeps=10, filter
 
 
 def eval_main(nusc, eval_version, res_path, eval_set, output_dir):
-    # nusc = NuScenes(version=version, dataroot=str(root_path), verbose=True)
+    # 如需在此处重新创建数据集对象，可根据版本和根目录实例化 NuScenes
     cfg = config_factory(eval_version)
 
     nusc_eval = NuScenesEval(

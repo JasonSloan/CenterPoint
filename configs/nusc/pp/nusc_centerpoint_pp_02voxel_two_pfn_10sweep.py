@@ -83,7 +83,7 @@ test_cfg = dict(
 # dataset settings
 dataset_type = "NuScenesDataset"
 nsweeps = 10
-data_root = "data/nuScenes"
+data_root = "/mnt/nfs_docker_volume/training-container-space/mnt/datasets/object-detection-datasets/open-source/nuScenes"
 
 db_sampler = dict(
     type="GT-AUG",
@@ -159,8 +159,8 @@ test_pipeline = [
     dict(type="Reformat"),
 ]
 
-train_anno = "data/nuScenes/infos_train_10sweeps_withvelo_filter_True.pkl"
-val_anno = "data/nuScenes/infos_val_10sweeps_withvelo_filter_True.pkl"
+train_anno = f"{data_root}/infos_train_10sweeps_withvelo_filter_True.pkl"
+val_anno = f"{data_root}/infos_val_10sweeps_withvelo_filter_True.pkl"
 test_anno = None
 
 data = dict(
@@ -171,6 +171,7 @@ data = dict(
         root_path=data_root,
         info_path=train_anno,
         ann_file=train_anno,
+        version="v1.0-mini",
         nsweeps=nsweeps,
         class_names=class_names,
         pipeline=train_pipeline,
@@ -179,6 +180,7 @@ data = dict(
         type=dataset_type,
         root_path=data_root,
         info_path=val_anno,
+        version="v1.0-mini",
         test_mode=True,
         ann_file=val_anno,
         nsweeps=nsweeps,

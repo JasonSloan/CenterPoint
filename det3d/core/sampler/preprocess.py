@@ -113,7 +113,7 @@ def filter_gt_box_outside_range(gt_boxes, limit_range):
         limit_range ([type]): [description]
     """
     gt_boxes_bv = box_np_ops.center_to_corner_box2d(
-        gt_boxes[:, [0, 1]], gt_boxes[:, [3, 3 + 1]], gt_boxes[:, -1]
+        gt_boxes[:, [0, 1]], gt_boxes[:, [3, 4]], gt_boxes[:, -1]
     )
     bounding_box = box_np_ops.minmax_to_corner_2d(
         np.asarray(limit_range)[np.newaxis, ...]

@@ -3,6 +3,12 @@ Modified from [det3d](https://github.com/poodarchu/Det3D/tree/56402d4761a5b73acd
 
 ### Prepare data
 
+约 40 个标注关键帧/场景?1000个场景里只标注了40个?  
+关键帧标注频率约 2 Hz, 这个2Hz什么意思  
+32线 LiDAR这个32线什么意思  
+Ego 什么意思
+
+
 #### Download data and organise as follows
 
 ```

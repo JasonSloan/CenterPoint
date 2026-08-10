@@ -290,24 +290,19 @@ def points_in_convex_polygon_jit(points, polygon, clockwise=True):
     num_points_of_polygon = polygon.shape[1]
     num_points = points.shape[0]
     num_polygons = polygon.shape[0]
-    if clockwise:
-        vec1 = (
-            polygon
-            - polygon[
-                :,
-                [num_points_of_polygon - 1] + list(range(num_points_of_polygon - 1)),
-                :,
-            ]
-        )
-    else:
-        vec1 = (
-            polygon[
-                :,
-                [num_points_of_polygon - 1] + list(range(num_points_of_polygon - 1)),
-                :,
-            ]
-            - polygon
-        )
+    # 新版 Numba 的 nopython 模式不支持在多维数组中使用 Python 列表
+    # 进行高级索引，因此显式构造每条有向边。第 k 条边连接前一个顶点
+    # 与当前顶点，其中第 0 个顶点的前一个顶点是最后一个顶点。
+    vec1 = np.empty_like(polygon)
+    for i in range(num_polygons):
+        for j in range(num_points_of_polygon):
+            previous = num_points_of_polygon - 1 if j == 0 else j - 1
+            if clockwise:
+                vec1[i, j, 0] = polygon[i, j, 0] - polygon[i, previous, 0]
+                vec1[i, j, 1] = polygon[i, j, 1] - polygon[i, previous, 1]
+            else:
+                vec1[i, j, 0] = polygon[i, previous, 0] - polygon[i, j, 0]
+                vec1[i, j, 1] = polygon[i, previous, 1] - polygon[i, j, 1]
     # vec1: [num_polygon, num_points_of_polygon, 2]
     ret = np.zeros((num_points, num_polygons), dtype=np.bool_)
     success = True

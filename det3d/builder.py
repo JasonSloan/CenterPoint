@@ -202,6 +202,10 @@ def _create_learning_rate_scheduler(optimizer, learning_rate_config, total_step)
 
 
 def build_dbsampler(cfg, logger=None):
+    # 配置显式关闭 GT Database 数据增强时，不再读取 db_info_path。
+    if not cfg.get("enable", True):
+        return None
+
     logger = logging.getLogger("build_dbsampler")
     prepors = [build_db_preprocess(c, logger=logger) for c in cfg.db_prep_steps]
     db_prepor = DataBasePreprocessor(prepors)

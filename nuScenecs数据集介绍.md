@@ -1,0 +1,2 @@
+nuScenes数据集介绍: https://developer.volcengine.com/articles/7416349663123079177
+nuScenes数据集官方colab: https://colab.research.google.com/github/nutonomy/nuscenes-devkit/blob/master/python-sdk/tutorials/nuscenes_tutorial.ipynb

@@ -296,7 +296,6 @@ class AssignLabel(object):
                 grid_size = res["lidar"]["voxels"]["shape"] 
                 pc_range = res["lidar"]["voxels"]["range"]
                 voxel_size = res["lidar"]["voxels"]["size"]
-                feature_map_size = grid_size[:2] // self.out_size_factor
             else:
                 pc_range = np.array(self.cfg['pc_range'], dtype=np.float32)
                 voxel_size = np.array(self.cfg['voxel_size'], dtype=np.float32)
@@ -309,34 +308,34 @@ class AssignLabel(object):
 
             # reorganize the gt_dict by tasks
             task_masks = []
-            flag = 0
-            for class_name in class_names_by_task:
+            offset = 0
+            for class_names in class_names_by_task:
                 task_masks.append(
                     [
                         np.where(
-                            gt_dict["gt_classes"] == class_name.index(i) + 1 + flag
+                            gt_dict["gt_classes"] == i + 1 + offset
                         )
-                        for i in class_name
+                        for i in range(len(class_names))
                     ]
                 )
-                flag += len(class_name)
+                offset += len(class_names)
 
             task_boxes = []
             task_classes = []
             task_names = []
-            flag2 = 0
+            offset2 = 0
             for idx, mask in enumerate(task_masks):
                 task_box = []
                 task_class = []
                 task_name = []
                 for m in mask:
                     task_box.append(gt_dict["gt_boxes"][m])
-                    task_class.append(gt_dict["gt_classes"][m] - flag2)
+                    task_class.append(gt_dict["gt_classes"][m] - offset2)
                     task_name.append(gt_dict["gt_names"][m])
                 task_boxes.append(np.concatenate(task_box, axis=0))
                 task_classes.append(np.concatenate(task_class))
                 task_names.append(np.concatenate(task_name))
-                flag2 += len(mask)
+                offset2 += len(mask)
 
             for task_box in task_boxes:
                 # limit rad to [-pi, pi]
@@ -353,14 +352,21 @@ class AssignLabel(object):
 
             draw_gaussian = draw_umich_gaussian
 
-            hms, anno_boxs, inds, masks, cats = [], [], [], [], []
+            heatmaps, anno_boxs, inds, masks, cats = [], [], [], [], []
 
             for idx, task in enumerate(self.tasks):
-                hm = np.zeros((len(class_names_by_task[idx]), feature_map_size[1], feature_map_size[0]),
+                heatmap = np.zeros((len(class_names_by_task[idx]), feature_map_size[1], feature_map_size[0]),
                               dtype=np.float32)
 
                 if res['type'] == 'NuScenesDataset':
-                    # [reg, hei, dim, vx, vy, rots, rotc]
+                    # 每个目标的 anno_box 是 10 维回归标签，排列为：
+                    # [reg_x, reg_y, z, log(w), log(l), log(h),
+                    #  vx, vy, sin(yaw), cos(yaw)]。
+                    # reg_x、reg_y 是目标中心在热力图整数网格内的小数偏移；
+                    # z 是 3D 框的中心高度，而不是框本身的高度；w、l、h
+                    # 使用对数编码以稳定尺寸回归；vx、vy 是参考 LiDAR
+                    # 坐标系下的平面速度；yaw 使用正弦和余弦编码以避免角度
+                    # 在 -pi 与 pi 边界处不连续，推理时通过 atan2 还原。
                     anno_box = np.zeros((max_objs, 10), dtype=np.float32)
                 elif res['type'] == 'WaymoDataset':
                     anno_box = np.zeros((max_objs, 10), dtype=np.float32) 
@@ -398,7 +404,7 @@ class AssignLabel(object):
                         if not (0 <= ct_int[0] < feature_map_size[0] and 0 <= ct_int[1] < feature_map_size[1]):
                             continue 
 
-                        draw_gaussian(hm[cls_id], ct, radius)
+                        draw_gaussian(heatmap[cls_id], ct, radius)
 
                         new_idx = k
                         x, y = ct_int[0], ct_int[1]
@@ -422,7 +428,7 @@ class AssignLabel(object):
                         else:
                             raise NotImplementedError("Only Support Waymo and nuScene for Now")
 
-                hms.append(hm)
+                heatmaps.append(heatmap)
                 anno_boxs.append(anno_box)
                 masks.append(mask)
                 inds.append(ind)
@@ -449,11 +455,10 @@ class AssignLabel(object):
 
             example.update({'gt_boxes_and_cls': gt_boxes_and_cls})
 
-            example.update({'hm': hms, 'anno_box': anno_boxs, 'ind': inds, 'mask': masks, 'cat': cats})
+            example.update({'hm': heatmaps, 'anno_box': anno_boxs, 'ind': inds, 'mask': masks, 'cat': cats})
         else:
             pass
 
         res["lidar"]["targets"] = example
 
         return res, info
-

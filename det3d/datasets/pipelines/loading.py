@@ -42,10 +42,9 @@ def read_file(path, tries=2, num_point_feature=4, virtual=False):
     return points
 
 
-def remove_close(points, radius: float) -> None:
+def remove_points_in_center_square(points, radius: float) -> None:
     """
-    Removes point too close within a certain radius from origin.
-    :param radius: Radius below which points are removed.
+    移除一个正方形内的点, 主要是为了移除lidar对自车扫射得到的点
     """
     x_filt = np.abs(points[0, :]) < radius
     y_filt = np.abs(points[1, :]) < radius
@@ -57,7 +56,7 @@ def remove_close(points, radius: float) -> None:
 def read_sweep(sweep, virtual=False):
     min_distance = 1.0
     points_sweep = read_file(str(sweep["lidar_path"]), virtual=virtual).T
-    points_sweep = remove_close(points_sweep, min_distance)
+    points_sweep = remove_points_in_center_square(points_sweep, min_distance)
 
     nbr_points = points_sweep.shape[1]
     if sweep["transform_matrix"] is not None:
@@ -115,6 +114,23 @@ class LoadPointCloudFromFile(object):
         self.npoints = kwargs.get("npoints", 16834)
 
     def __call__(self, res, info):
+        """
+        加载当前帧点云，并按配置聚合历史 sweep。
+
+        历史 sweep 会通过 transform_matrix 从各自的 LiDAR 坐标系转换到
+        当前参考帧的 LiDAR 坐标系。该变换只补偿自车运动：道路、建筑和
+        路灯等静态物体可以正确对齐，但其他车辆、行人等动态物体仍保留在
+        各自的历史位置，因此多帧拼接后可能形成拖影。
+
+        自车同样会运动，但其反射点始终位于每个历史 LiDAR 原点附近，位置
+        已知，所以历史 sweep 在坐标变换前会使用 remove_close 删除这部分
+        近距离点，避免自车点在过去位置形成明显拖影。其他动态物体的位置
+        事先未知，无法用固定区域安全删除。
+
+        聚合后为每个点附加 time_lag：当前帧为 0，历史帧为其与当前帧的
+        时间差。网络利用该特征区分点的采集时刻，并学习使用动态目标的
+        历史轨迹；基础 CenterPoint 不执行物体级运动补偿。
+        """
 
         res["type"] = self.type
 

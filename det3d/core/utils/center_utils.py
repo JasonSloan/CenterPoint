@@ -47,12 +47,15 @@ def gaussian2D(shape, sigma=1):
 
 def draw_umich_gaussian(heatmap, center, radius, k=1):
     diameter = 2 * radius + 1
+    # 给定x和y方向的高斯直径以及sigma值, 计算高斯核
     gaussian = gaussian2D((diameter, diameter), sigma=diameter / 6)
 
+    # bbox的中心点在grid上的坐标
     x, y = int(center[0]), int(center[1])
 
     height, width = heatmap.shape[0:2]
 
+    # 为了防止越界, 计算从中心点可以向左和向右最大偏移多少, 可以向上和向下最大偏移多少
     left, right = min(x, radius), min(width - x, radius + 1)
     top, bottom = min(y, radius), min(height - y, radius + 1)
 
