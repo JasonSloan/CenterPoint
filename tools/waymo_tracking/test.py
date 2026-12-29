@@ -24,12 +24,12 @@ from det3d.datasets.waymo.waymo_common import _create_pd_detection
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Tracking Evaluation")
-    parser.add_argument("--work_dir", help="the dir to save logs and tracking results")
+    parser.add_argument("--work_dir", help="the dir to save logs and tracking results", default='runs',)
     parser.add_argument(
-        "--checkpoint", help="the dir to prediction file"
+        "--checkpoint", help="the dir to prediction file", default='',
     )
     parser.add_argument(
-        "--info_path", type=str
+        "--info_path", type=str, default='',
     )
     parser.add_argument("--max_age", type=int, default=3)
     parser.add_argument("--vehicle", type=float, default=0.8) 

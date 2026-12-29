@@ -3,15 +3,13 @@ from pathlib import Path
 import pickle
 
 import fire, os
-import sys
-import os
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.append(ROOT)
 
 from det3d.datasets.nuscenes import nusc_common as nu_ds
 from det3d.datasets.utils.create_gt_database import create_groundtruth_database
 from det3d.datasets.waymo import waymo_common as waymo_ds
 
+import sys
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 def nuscenes_data_prep(root_path, version, nsweeps=10, filter_zero=True, virtual=False):
     nu_ds.create_nuscenes_infos(root_path, version=version, nsweeps=nsweeps, filter_zero=filter_zero)
@@ -37,7 +35,4 @@ def waymo_data_prep(root_path, split, nsweeps=1):
     
 
 if __name__ == "__main__":
-    # fire.Fire()
-    root_path = '/mnt/nfs_docker_volume/training-container-space/mnt/datasets/object-detection-datasets/open-source/nuScenes'
-    version = 'v1.0-mini'
-    nuscenes_data_prep(root_path, version, nsweeps=10, filter_zero=True, virtual=False)
+    fire.Fire()

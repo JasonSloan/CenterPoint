@@ -21,12 +21,12 @@ from nuscenes.utils import splits
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Tracking Evaluation")
-    parser.add_argument("--work_dir", help="the dir to save logs and tracking results")
+    parser.add_argument("--work_dir", help="the dir to save logs and tracking results", default='runs',)
     parser.add_argument(
-        "--checkpoint", help="the dir to checkpoint which the model read from"
+        "--checkpoint", help="the dir to checkpoint which the model read from", default='pretrained/nusce-pp.pth',
     )
-    parser.add_argument("--hungarian", action='store_true')
-    parser.add_argument("--root", type=str, default="data/nuScenes")
+    parser.add_argument("--hungarian", default=True)
+    parser.add_argument("--root", type=str, default="data/nuscenes", help="the root of nuscenes dataset")
     parser.add_argument("--version", type=str, default='v1.0-trainval')
     parser.add_argument("--max_age", type=int, default=3)
 
